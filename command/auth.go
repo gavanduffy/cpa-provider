@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,31 +26,45 @@ func parseAuth(req pluginapi.AuthParseRequest) (pluginapi.AuthParseResponse, err
 	if req.Provider != "" && req.Provider != providerID {
 		return pluginapi.AuthParseResponse{Handled: false}, nil
 	}
+	metadata, err := decodeAuthMetadata(req.RawJSON)
+	if err != nil {
+		if req.Provider == providerID {
+			return pluginapi.AuthParseResponse{}, errors.New("Command Code auth record has invalid JSON")
+		}
+		return pluginapi.AuthParseResponse{Handled: false}, nil
+	}
+	key := strings.TrimSpace(firstNonEmpty(raw.APIKey, stringField(metadata, "api-key")))
 	claimable := raw.Type == providerID || raw.Type == "commandcode-go" || raw.Type == "cmdgo" || raw.Type == "command"
-	if !claimable && req.Provider == providerID && strings.TrimSpace(raw.APIKey) != "" {
+	if !claimable && req.Provider == providerID && key != "" {
 		claimable = true
 	}
 	if !claimable {
 		return pluginapi.AuthParseResponse{Handled: false}, nil
 	}
-	key := strings.TrimSpace(raw.APIKey)
 	if key == "" || strings.ContainsAny(key, "\r\n\t ") {
 		return pluginapi.AuthParseResponse{}, errors.New("Command Code auth record has no usable API key")
 	}
-	normalized, _ := json.Marshal(credential{
-		Type: providerID, APIKey: key, Label: raw.Label, Email: raw.Email,
-		UserID: raw.UserID, UserName: raw.UserName, KeyName: raw.KeyName, BaseURL: raw.BaseURL,
-	})
-	var metadata map[string]any
-	_ = json.Unmarshal(normalized, &metadata)
+	metadata["type"] = providerID
+	metadata["api_key"] = key
+	delete(metadata, "api-key")
+	normalized, err := json.Marshal(metadata)
+	if err != nil {
+		return pluginapi.AuthParseResponse{}, errors.New("Command Code auth record could not be encoded")
+	}
 	return pluginapi.AuthParseResponse{Handled: true, Auth: pluginapi.AuthData{
 		Provider:    providerID,
 		ID:          authID(key),
 		FileName:    req.FileName,
 		Label:       firstNonEmpty(raw.Email, raw.UserName, raw.Label, raw.KeyName, "Command Code Go"),
+		Prefix:      strings.Trim(strings.TrimSpace(stringField(metadata, "prefix")), "/"),
+		ProxyURL:    strings.TrimSpace(firstNonEmpty(stringField(metadata, "proxy_url"), stringField(metadata, "proxy-url"))),
+		Disabled:    boolField(metadata["disabled"]),
 		StorageJSON: normalized,
 		Metadata:    metadata,
-		Attributes:  map[string]string{"api_key": key},
+		Attributes: map[string]string{
+			"api_key":   key,
+			"auth_kind": "oauth",
+		},
 	}}, nil
 }
 
@@ -57,10 +73,55 @@ func refreshAuth(req pluginapi.AuthRefreshRequest) (pluginapi.AuthRefreshRespons
 	if err != nil {
 		return pluginapi.AuthRefreshResponse{}, err
 	}
+	attrs := make(map[string]string, len(req.Attributes)+2)
+	for k, v := range req.Attributes {
+		attrs[k] = v
+	}
+	attrs["api_key"] = c.APIKey
+	attrs["auth_kind"] = "oauth"
 	return pluginapi.AuthRefreshResponse{Auth: pluginapi.AuthData{
-		Provider: req.AuthProvider, ID: req.AuthID, StorageJSON: req.StorageJSON,
-		Metadata: req.Metadata, Attributes: map[string]string{"api_key": c.APIKey},
+		Provider:    req.AuthProvider,
+		ID:          req.AuthID,
+		Prefix:      strings.Trim(strings.TrimSpace(stringField(req.Metadata, "prefix")), "/"),
+		ProxyURL:    strings.TrimSpace(firstNonEmpty(stringField(req.Metadata, "proxy_url"), stringField(req.Metadata, "proxy-url"))),
+		Disabled:    boolField(req.Metadata["disabled"]),
+		StorageJSON: req.StorageJSON,
+		Metadata:    req.Metadata,
+		Attributes:  attrs,
 	}}, nil
+}
+
+func decodeAuthMetadata(raw []byte) (map[string]any, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var metadata map[string]any
+	if err := dec.Decode(&metadata); err != nil {
+		return nil, err
+	}
+	if metadata == nil {
+		metadata = map[string]any{}
+	}
+	return metadata, nil
+}
+
+func stringField(m map[string]any, key string) string {
+	if m == nil {
+		return ""
+	}
+	v, _ := m[key].(string)
+	return v
+}
+
+func boolField(v any) bool {
+	switch value := v.(type) {
+	case bool:
+		return value
+	case string:
+		parsed, err := strconv.ParseBool(strings.TrimSpace(value))
+		return err == nil && parsed
+	default:
+		return false
+	}
 }
 
 // startLogin binds the CLI's loopback callback and returns the Studio page.
@@ -114,8 +175,11 @@ func pollLogin(req pluginapi.AuthLoginPollRequest) pluginapi.AuthLoginPollRespon
 		Auth: pluginapi.AuthData{
 			Provider: providerID, ID: authID(key), FileName: "command-" + authID(key)[:12] + ".json",
 			Label: firstNonEmpty(userName, "Command Code Go"), StorageJSON: storage,
-			Metadata:   map[string]any{"type": providerID, "api_key": key, "user_name": userName, "key_name": keyName},
-			Attributes: map[string]string{"api_key": key},
+			Metadata: map[string]any{"type": providerID, "api_key": key, "user_name": userName, "key_name": keyName},
+			Attributes: map[string]string{
+				"api_key":   key,
+				"auth_kind": "oauth",
+			},
 		},
 	}
 }

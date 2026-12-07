@@ -19,6 +19,8 @@ type config struct {
 	APIBase string `yaml:"api_base"`
 	// StudioBase renders the CLI authorization page.
 	StudioBase string `yaml:"studio_base"`
+	// ModelsURL serves the OpenAI-compatible model list for the configured plan.
+	ModelsURL string `yaml:"models_url"`
 	// ClientVersion is the CLI release the request fingerprint claims.
 	ClientVersion string `yaml:"client_version"`
 	// MaxTokens is used when the client names no output budget.
@@ -46,6 +48,7 @@ func defaults() config {
 	return config{
 		APIBase:        "https://api.commandcode.ai",
 		StudioBase:     "https://commandcode.ai",
+		ModelsURL:      "https://cmdgo-models.egavanduffy-03d.workers.dev/v1/models",
 		ClientVersion:  "1.31.0",
 		MaxTokens:      64000,
 		MaxConcurrency: 3,
@@ -70,6 +73,13 @@ func configure(raw []byte) error {
 	c.StudioBase = strings.TrimRight(strings.TrimSpace(c.StudioBase), "/")
 	if !strings.HasPrefix(c.StudioBase, "https://") && !strings.HasPrefix(c.StudioBase, "http://") {
 		return fmt.Errorf("invalid Command Code plugin configuration: studio_base must be an http(s) URL")
+	}
+	c.ModelsURL = strings.TrimSpace(c.ModelsURL)
+	if c.ModelsURL == "" {
+		c.ModelsURL = defaults().ModelsURL
+	}
+	if !strings.HasPrefix(c.ModelsURL, "https://") && !strings.HasPrefix(c.ModelsURL, "http://") {
+		return fmt.Errorf("invalid Command Code plugin configuration: models_url must be an http(s) URL")
 	}
 	c.ClientVersion = strings.TrimSpace(c.ClientVersion)
 	if c.ClientVersion == "" || len(c.ClientVersion) > 32 || strings.ContainsAny(c.ClientVersion, "\r\n\t ") {

@@ -61,34 +61,54 @@ func modelInfo(m goModel) pluginapi.ModelInfo {
 	}
 }
 
+type modelCatalogItem struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	ContextLength int64  `json:"context_length"`
+	ContextWindow int64  `json:"context_window"`
+}
+
 func modelsForAuth(req pluginapi.AuthModelRequest, sender httpSender) (pluginapi.ModelResponse, error) {
-	if _, err := readCredential(req.StorageJSON, req.Attributes); err != nil {
+	cred, err := readCredential(req.StorageJSON, req.Attributes)
+	if err != nil {
 		return pluginapi.ModelResponse{}, err
+	}
+	if models, ok := fetchModelCatalog(sender, getConfig().ModelsURL, false); ok {
+		return pluginapi.ModelResponse{Provider: providerID, Models: models}, nil
+	}
+	if models, ok := fetchModelCatalog(sender, cred.apiBase()+"/provider/v1/models", true); ok {
+		return pluginapi.ModelResponse{Provider: providerID, Models: models}, nil
+	}
+	return staticModels(), nil
+}
+
+func fetchModelCatalog(sender httpSender, endpoint string, filterGoPlan bool) ([]pluginapi.ModelInfo, bool) {
+	endpoint = strings.TrimSpace(endpoint)
+	if endpoint == "" {
+		return nil, false
 	}
 	resp, err := sender.Do(pluginapi.HTTPRequest{
 		Method:  http.MethodGet,
-		URL:     getConfig().APIBase + "/provider/v1/models",
+		URL:     endpoint,
 		Headers: http.Header{"Accept": {"application/json"}},
 	})
 	if err != nil || resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return staticModels(), nil
+		return nil, false
 	}
 	var listing struct {
-		Data []struct {
-			ID            string `json:"id"`
-			Name          string `json:"name"`
-			ContextLength int64  `json:"context_length"`
-			ContextWindow int64  `json:"context_window"`
-		} `json:"data"`
+		Data []modelCatalogItem `json:"data"`
 	}
 	if json.Unmarshal(resp.Body, &listing) != nil || len(listing.Data) == 0 {
-		return staticModels(), nil
+		return nil, false
 	}
 	seen := map[string]bool{}
 	models := make([]pluginapi.ModelInfo, 0, len(listing.Data))
 	for _, item := range listing.Data {
 		id := strings.TrimSpace(item.ID)
-		if id == "" || seen[id] || !isGoModel(id) {
+		if id == "" || seen[id] {
+			continue
+		}
+		if filterGoPlan && !isGoModel(id) {
 			continue
 		}
 		seen[id] = true
@@ -99,30 +119,17 @@ func modelsForAuth(req pluginapi.AuthModelRequest, sender httpSender) (pluginapi
 		models = append(models, modelInfo(goModel{ID: id, Name: item.Name, Context: contextLength}))
 	}
 	if len(models) == 0 {
-		return staticModels(), nil
+		return nil, false
 	}
 	sort.SliceStable(models, func(i, j int) bool { return models[i].ID < models[j].ID })
-	return pluginapi.ModelResponse{Provider: providerID, Models: models}, nil
+	return models, true
 }
 
-// goPlanModelIDs is the 61-model set published for Command Code Go, verified
-// against the plan page on December 1, 2026. The public provider catalog also
-// includes higher-plan models, so discovery intersects it with this set.
+// goPlanModelIDs is the 67-model set published for Command Code Go, verified
+// against the plan page on December 7, 2026. Used as a fallback filter when
+// models_url is unavailable and discovery falls back to /provider/v1/models.
 var goPlanModelIDs = map[string]struct{}{
-	"minimaxai/minimax-m2.5":                {},
-	"minimaxai/minimax-m2.7":                {},
-	"minimaxai/minimax-m3":                  {},
-	"qwen/qwen3.6-max-preview":              {},
-	"qwen/qwen3.6-plus":                     {},
-	"qwen/qwen3.7-flash":                    {},
-	"qwen/qwen3.7-max":                      {},
-	"qwen/qwen3.7-plus":                     {},
-	"qwen/qwen3.8-27b":                      {},
-	"qwen/qwen3.8-flash":                    {},
-	"qwen/qwen3.8-max":                      {},
-	"qwen/qwen3.8-max-0902":                 {},
-	"qwen/qwen3.8-omni-flash":               {},
-	"qwen/qwen4-max":                        {},
+	"amazon/ergo-1.0":                       {},
 	"deepseek/deepseek-v4-flash":            {},
 	"deepseek/deepseek-v4-flash-fast":       {},
 	"deepseek/deepseek-v4-flash-vision-exp": {},
@@ -139,6 +146,10 @@ var goPlanModelIDs = map[string]struct{}{
 	"meta/muse-spark-1.3-contributor":       {},
 	"meta/muse-spark-open":                  {},
 	"minimax/minimax-m3.1-flash":            {},
+	"minimax/minimax-m4":                    {},
+	"minimaxai/minimax-m2.5":                {},
+	"minimaxai/minimax-m2.7":                {},
+	"minimaxai/minimax-m3":                  {},
 	"mistral/mistral-large-4":               {},
 	"moonshotai/kimi-k2.5":                  {},
 	"moonshotai/kimi-k2.6":                  {},
@@ -149,16 +160,31 @@ var goPlanModelIDs = map[string]struct{}{
 	"nvidia/nemotron-3-ultra-550b-a55b":     {},
 	"nvidia/nemotron-3.5-super-vl":          {},
 	"ornith/ornith-1.5-122b":                {},
-	"recursive/flint-v1.0:free":             {},
+	"qwen/qwen3.6-max-preview":              {},
+	"qwen/qwen3.6-plus":                     {},
+	"qwen/qwen3.7-flash":                    {},
+	"qwen/qwen3.7-max":                      {},
+	"qwen/qwen3.7-plus":                     {},
+	"qwen/qwen3.8-27b":                      {},
+	"qwen/qwen3.8-flash":                    {},
+	"qwen/qwen3.8-max":                      {},
+	"qwen/qwen3.8-max-0902":                 {},
+	"qwen/qwen3.8-omni-flash":               {},
+	"qwen/qwen4-max":                        {},
+	"recursive/flint-v1.1:free":             {},
+	"reflection/beam-contributor:free":      {},
 	"stealth/glyph-cluster:free":            {},
+	"stealth/tinsel-alpha:free":             {},
 	"stepfun/step-3.5-flash":                {},
 	"stepfun/step-3.7-flash":                {},
+	"subquadratic/subq-savant-1.4":          {},
 	"tencent/hy3-paid":                      {},
 	"tencent/hy4":                           {},
 	"tencent/hy4-flash":                     {},
 	"tencent/hy4-preview":                   {},
 	"thinkingmachines/inkling":              {},
 	"thinkingmachines/inkling-2-mini":       {},
+	"thinkingmachines/inkling-2-small":      {},
 	"thinkingmachines/inkling-small":        {},
 	"xai/grok-4.5":                          {},
 	"xiaomi/mimo-v2.6-flash":                {},

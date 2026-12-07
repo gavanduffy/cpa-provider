@@ -9,7 +9,7 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
-var pluginVersion = "0.2.3"
+var pluginVersion = "0.2.4"
 
 type rpcAuthStart struct {
 	pluginapi.AuthLoginStartRequest
@@ -69,6 +69,7 @@ func registration() any {
 			ConfigFields: []pluginapi.ConfigField{
 				{Name: "api_base", Type: pluginapi.ConfigFieldTypeString, Default: "https://api.commandcode.ai", Description: "Command Code gateway origin; /alpha/generate is appended."},
 				{Name: "studio_base", Type: pluginapi.ConfigFieldTypeString, Default: "https://commandcode.ai", Description: "Studio origin that renders the CLI authorization page."},
+				{Name: "models_url", Type: pluginapi.ConfigFieldTypeString, Default: "https://cmdgo-models.egavanduffy-03d.workers.dev/v1/models", Description: "OpenAI-compatible model catalog endpoint for Command Code models (defaults to Go plan; supports ?plan=goat|pro|max|all)."},
 				{Name: "client_version", Type: pluginapi.ConfigFieldTypeString, Default: "1.31.0", Description: "Command Code CLI release claimed by User-Agent and x-command-code-version."},
 				{Name: "max_tokens", Type: pluginapi.ConfigFieldTypeInteger, Default: 64000, Description: "Output token budget used when the client names none."},
 				{Name: "max_concurrency", Type: pluginapi.ConfigFieldTypeInteger, Default: 3, Description: "Maximum simultaneous requests per credential."},
