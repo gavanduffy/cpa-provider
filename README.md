@@ -1,13 +1,14 @@
-# CPA provider plugins for Mistral Vibe and Command Code Go
+# CPA provider plugins for Mistral Vibe, Command Code Go and OpenExtra
 
-Two native CLIProxyAPI v8 plugins that translate CPA's OpenAI chat-completions requests into the wire format each upstream CLI uses.
+Two native CLIProxyAPI v8 plugins that translate CPA's OpenAI chat-completions requests into the wire format each upstream CLI uses, plus one plugin that exposes OpenAI-compatible extra endpoints (TTS, STT, images).
 
 | Plugin | Provider key | Upstream |
 | --- | --- | --- |
 | `vibe` | `vibe` | `https://api.mistral.ai/v1/chat/completions` |
 | `command` | `command` | `https://api.commandcode.ai/alpha/generate` |
+| `openextra` | `openextra` | Any OpenAI-compatible base URL (default `https://api.openai.com`) |
 
-Both plugins are built from this directory. No separate GitHub repositories were created, per the workspace instruction.
+All plugins are built from this directory. No separate GitHub repositories were created, per the workspace instruction.
 
 ## Build
 
@@ -19,6 +20,7 @@ The shared libraries land in `build/`:
 
 - `vibe.so` (`.dylib` on macOS, `.dll` on Windows)
 - `command.so`
+- `openextra.so`
 
 Copy them into CPA's plugin directory and enable the plugin ids in CPA's `config.yaml`:
 
@@ -31,6 +33,9 @@ plugins:
       enabled: true
     command:
       enabled: true
+    openextra:
+      enabled: true
+      claim_speech_models: true # route /v1/audio/speech here; off by default
 ```
 
 ## Authentication
@@ -77,6 +82,58 @@ An auth file can also be placed in CPA's auth directory:
 {"type":"command","api_key":"user_...","user_name":"Euan"}
 ```
 
+### OpenExtra
+
+OpenAI-compatible providers have no browser sign-in. Import each key with its upstream base URL:
+
+```sh
+curl -X POST http://127.0.0.1:8317/v0/management/plugins/openextra/accounts \
+  -H 'Content-Type: application/json' \
+  -d '{"api_key":"sk-...","base_url":"https://api.openai.com","label":"work"}'
+```
+
+An auth file can also be placed in CPA's auth directory:
+
+```json
+{"type":"openextra","api_key":"sk-...","base_url":"https://api.openai.com","organization":"org-...","label":"work"}
+```
+
+`base_url` is per credential, so one CPA host can mix OpenAI, OpenRouter, Ollama, vLLM or any other OpenAI-compatible upstream under the same provider key. `api_type` selects the API family per credential:
+
+```json
+{"type":"openextra","api_type":"azure","api_key":"...","base_url":"https://my-resource.openai.azure.com","label":"azure"}
+```
+
+```json
+{"type":"openextra","api_type":"mistral","api_key":"...","base_url":"https://api.mistral.ai","label":"mistral"}
+```
+
+Azure credentials address deployments by model name (`openextra/my-deployment`); set `speech_model`, `stt_model` and `image_model` to deployment names. Mistral serves chat, transcription (Voxtral) and speech through OpenAI-compatible endpoints; it offers no image generation, so image calls on a Mistral credential fail with `not_supported`.
+
+### OpenExtra adaptors
+
+Each API family is an `Adaptor` ([adaptor.go](</root/.t3/projects/cmd-provider-plugin/openextra/adaptor.go>)): paths, headers, body shapes, model classification, static seeds, the HTTP allowlist and error mapping. The executor, model discovery, management routes and `executor.http_request` all resolve the credential's adaptor and delegate to it, so they never branch on provider names. Adding a provider means implementing the interface and registering it in an `init` function — copy [adaptor_azure.go](</root/.t3/projects/cmd-provider-plugin/openextra/adaptor_azure.go>), which reuses the OpenAI body logic and only overrides paths, auth and deployment validation.
+
+| `api_type` | Upstream | Notes |
+| --- | --- | --- |
+| `openai` | any OpenAI-compatible REST API | default; chat, images, speech, transcriptions |
+| `azure` | Azure OpenAI | deployment-routed paths with `api-version`, `api-key` header |
+| `mistral` | Mistral La Plateforme | Voxtral transcription + speech; no image generation |
+
+### OpenExtra endpoint overrides
+
+Servers that mount the OpenAI API under a prefix or rename a route can be reached without a new adaptor. Map logical names to paths in plugin config or per credential (`endpoints`):
+
+```yaml
+plugins:
+  configs:
+    openextra:
+      endpoints:
+        chat: /openai/deployments/my-deploy/chat/completions
+```
+
+Logical names: `chat`, `completions`, `models`, `images`, `images_edits`, `speech`, `transcriptions`, `embeddings`. The credential's map wins over the plugin config; both fall back to the adaptor default. Overrides are validated (must be `/`-rooted paths) and automatically added to the `executor.http_request` allowlist.
+
 ## Configuration
 
 ### Vibe fields
@@ -113,6 +170,38 @@ Inference is disabled by default to avoid unexpected API charges. Set `vibe_bill
 | `mode` | empty | Optional CLI `mode` field |
 | `collect_git` | `true` | Include branch and commit context |
 | `memory_file` | empty | Optional text sent as the envelope's `memory` |
+
+### OpenExtra fields
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `api_base` | `https://api.openai.com` | Default API origin; each credential may override it with `base_url` |
+| `api_type` | `openai` | Default API family (`openai`, `azure`, `mistral`); each credential may override it with `api_type` |
+| `endpoints` | empty | Upstream path overrides by logical name; each credential may override them per account (see below) |
+| `organization` | empty | Optional `OpenAI-Organization` header |
+| `project` | empty | Optional `OpenAI-Project` header |
+| `speech_model` | `tts-1` | Upstream TTS model (CPA normalizes speech requests to xAI names, so the real model comes from here) |
+| `stt_model` | `whisper-1` | Default upstream transcription model when the caller names none |
+| `image_model` | `gpt-image-1` | Default upstream image model when the caller names none |
+| `claim_speech_models` | `false` | Register `tts-1`/`tts-1-hd`/`gpt-4o-mini-tts`/`grok-tts` so `/v1/audio/speech` routes here |
+| `max_concurrency` | `3` | Simultaneous requests per credential |
+
+### OpenExtra endpoints
+
+Routed natively through CPA where the host supports it:
+
+- Chat: `/v1/chat/completions` with an `openextra/<model>` name, streaming included.
+- Images: `/v1/images/generations` (and JSON `edits`) with an `openextra/<image-model>` name. The plugin registers image models with the registry type CPA's image routes require.
+- Speech: `/v1/audio/speech` and `/v1/tts`, but only with `claim_speech_models: true`. CPA's speech route only accepts the generic speech names and normalizes them to xAI names, so the plugin reverse-maps Grok voices back to OpenAI voices and sends the configured `speech_model` upstream. Keep it off when another provider (for example xAI) already serves those names.
+- Transcriptions: CPA v8.0.62 exposes no `/v1/audio/transcriptions` route, so classic STT is served through the direct management routes below (and through `executor.http_request` if a future host route delegates to it).
+
+Direct management routes (same credential store, OpenAI-shaped bodies):
+
+- `POST /plugins/openextra/audio/speech` — `{"input","voice","model","response_format","speed"}` returns audio bytes.
+- `POST /plugins/openextra/audio/transcriptions` — multipart `file` (+ optional `model`) returns the upstream JSON verdict.
+- `POST /plugins/openextra/images/generations` — `{"prompt",...}` returns the upstream JSON document.
+
+Each accepts an optional `"credential"` selector (auth id, label or file name); it is only required when several OpenExtra credentials exist. Speech streaming is not supported: send `stream:false` (OpenAI TTS returns a single audio blob). Chat and image streaming are relayed; when an upstream ignores `stream:true` on an image call and answers with plain JSON, the plugin frames it as a single SSE event so the stream still terminates cleanly.
 
 ## Wire fidelity
 
@@ -164,8 +253,8 @@ The gateway's line-delimited JSON events are translated into OpenAI chunks, incl
 - Command Code image parts use the CLI's `{type:"image",image,mimeType}` shape. The gateway decides whether the selected model accepts them.
 - Vibe tool-result images are flattened to text because CPA's OpenAI tool messages carry text content.
 - Login flow state lives in memory. If CPA restarts during a browser flow, start the login again.
-- Neither upstream exposes a stable public token-count endpoint for these credentials, so `count_tokens` reports `not_supported`.
-- Both plugins register quota providers. Vibe reports its plan and available Vibe and API budgets with reset times. It keeps budget data when the Vibe identity endpoint rejects the imported key. Command Code reports credit balances, 5-hour and weekly windows, and billing-period reset information from its CLI billing endpoints.
+- None of the upstreams exposes a stable public token-count endpoint for these credentials, so `count_tokens` reports `not_supported` everywhere.
+- Vibe and Command Code register quota providers. Vibe reports its plan and available Vibe and API budgets with reset times. It keeps budget data when the Vibe identity endpoint rejects the imported key. Command Code reports credit balances, 5-hour and weekly windows, and billing-period reset information from its CLI billing endpoints. OpenExtra registers no quota provider: generic OpenAI-compatible upstreams expose no standard quota endpoint.
 
 ## Tests
 
@@ -174,7 +263,7 @@ make test
 make vet
 ```
 
-The tests cover request-envelope shapes, header fingerprints, streaming parsers, model filtering, auth parsing and plugin registration.
+The tests cover request-envelope shapes, header fingerprints, streaming parsers, model filtering, auth parsing and plugin registration. OpenExtra adds speech reshape (Grok voice reverse-mapping), image endpoint selection, multipart model restamping, model classification, executor dispatch and the management media routes.
 
 ## Releases
 
@@ -182,6 +271,7 @@ The tests cover request-envelope shapes, header fingerprints, streaming parsers,
 
 - `vibe_0.2.4_linux_amd64.zip`
 - `command_0.2.4_linux_amd64.zip`
+- `openextra_0.2.0_linux_amd64.zip`
 - `checksums.txt`
 
-The registry lists both plugins for GitHub-release installation. Each archive contains only its plugin shared library at the zip root. The release packaging script produces Linux x86-64 artifacts only.
+The registry lists all three plugins for GitHub-release installation. Each archive contains only its plugin shared library at the zip root. The release packaging script produces Linux x86-64 artifacts only.

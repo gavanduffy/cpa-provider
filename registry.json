@@ -42,6 +42,27 @@
       "install": {
         "type": "github-release"
       }
+    },
+    {
+      "id": "openextra",
+      "name": "OpenExtra",
+      "description": "Adaptable API-family provider for CLIProxyAPI: openai/azure/mistral adaptors with per-credential base URLs and endpoint overrides for chat, TTS (/v1/audio/speech), STT transcriptions, images (/v1/images/generations and edits), model discovery and streaming chat/image relay.",
+      "author": "EGD-corp",
+      "version": "0.2.0",
+      "repository": "https://github.com/gavanduffy/cmd-provider-plugin",
+      "logo": "https://openai.com/favicon.ico",
+      "homepage": "https://github.com/gavanduffy/cmd-provider-plugin",
+      "license": "MIT",
+      "tags": [
+        "Provider",
+        "OpenAI",
+        "TTS",
+        "STT",
+        "Images"
+      ],
+      "install": {
+        "type": "github-release"
+      }
     }
   ]
 }

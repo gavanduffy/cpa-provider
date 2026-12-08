@@ -28,6 +28,7 @@ build:
 	mkdir -p $(BUILD)
 	CGO_ENABLED=1 $(GO) build -trimpath -buildmode=c-shared -ldflags "$(LDFLAGS)" -o $(BUILD)/vibe.$(PLUGIN_EXT) ./vibe
 	CGO_ENABLED=1 $(GO) build -trimpath -buildmode=c-shared -ldflags "$(LDFLAGS)" -o $(BUILD)/command.$(PLUGIN_EXT) ./command
+	CGO_ENABLED=1 $(GO) build -trimpath -buildmode=c-shared -ldflags "$(LDFLAGS)" -o $(BUILD)/openextra.$(PLUGIN_EXT) ./openextra
 	rm -f $(BUILD)/*.h
 
 package: build
