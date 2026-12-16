@@ -116,9 +116,33 @@ Each API family is an `Adaptor` ([adaptor.go](</root/.t3/projects/cmd-provider-p
 
 | `api_type` | Upstream | Notes |
 | --- | --- | --- |
-| `openai` | any OpenAI-compatible REST API | default; chat, images, speech, transcriptions |
+| `openai` | `https://api.openai.com` | default; chat, images, TTS (`gpt-4o-mini-tts`, `tts-1`, `tts-1-hd`), STT (`gpt-4o-transcribe`, `whisper-1`) |
+| `fish` | `https://api.fish.audio` | Fish Audio TTS (`s3-pro`, `s2.1-pro`, `drama-3`, `s1`, `speech-1.6`) via `model` header + `reference_id`, and Fish ASR (`transcribe-2-pro`) |
+| `breeze` | `https://api.breeze.blue` | Breeze Blue TTS 2 (`breeze-tts-2`, `breeze-tts-2-multilingual`) via `xi-api-key` + self-hosted Breeze-ASR-25/26 |
+| `elevenlabs` | `https://api.elevenlabs.io` | ElevenLabs TTS (`eleven_v3`, `eleven_multilingual_v2`, `eleven_turbo_v2_5`, `eleven_flash_v2_5`) & Scribe STT (`scribe_v2`, `scribe_v1`) |
+| `deepgram` | `https://api.deepgram.com` | Deepgram Aura-2 TTS (`aura-2-thalia-en`, etc.) & Nova-3/Nova-2 STT (auto-normalized to OpenAI JSON) |
+| `cartesia` | `https://api.cartesia.ai` | Cartesia Sonic TTS (`sonic-3`, `sonic-2`, `sonic-turbo`) & Ink-Whisper STT (`ink-whisper`) |
+| `assemblyai` | `https://api.assemblyai.com` | AssemblyAI STT (`universal`, `slam-1`, `best`, `nano`) with automatic `/v2/upload` → `/v2/transcript` → polling |
+| `groq` | `https://api.groq.com/openai` | Ultra-fast Whisper STT (`whisper-large-v3-turbo`, `whisper-large-v3`) & Orpheus/PlayAI TTS |
+| `gemini` | `https://generativelanguage.googleapis.com` | Google Gemini 2.5 TTS (`gemini-2.5-flash-preview-tts`, `gemini-2.5-pro-preview-tts`, PCM16→WAV) & Gemini 2.5 audio STT (`x-goog-api-key`) |
+| `mistral` | `https://api.mistral.ai` | Mistral chat, Voxtral transcription (`voxtral-mini-transcribe-2507`, `voxtral-small-latest`) & speech |
+| `xai` | `https://api.x.ai` | xAI / Grok native `/v1/tts` (`grok-tts`, `grok-voice-tts-1.0`), Grok Imagine, chat |
+| `kokoro` | `http://127.0.0.1:8880` | Local OpenAI-compatible audio servers (Kokoro-FastAPI, Speaches / Faster-Whisper, Chatterbox, Orpheus, F5-TTS, local Breeze-ASR); API key optional |
+| `siliconflow` | `https://api.siliconflow.cn` | CosyVoice2, MOSS-TTSD, Fish Speech 1.5, IndexTTS-2, SenseVoiceSmall |
+| `deepinfra` | `https://api.deepinfra.com/v1/openai` | Kokoro-82M, Zyphra Zonos, Sesame CSM, Orpheus, Chatterbox, Whisper v3 Turbo, NVIDIA Parakeet |
+| `together` | `https://api.together.xyz` | Hosted Cartesia Sonic 2, Orpheus 3B, Kokoro-82M, Whisper Large v3 |
 | `azure` | Azure OpenAI | deployment-routed paths with `api-version`, `api-key` header |
-| `mistral` | Mistral La Plateforme | Voxtral transcription + speech; no image generation |
+
+### OpenExtra Studio (Web UI)
+
+OpenExtra registers **OpenExtra Studio** in the CLIProxyAPI management sidebar at `/v0/resource/plugins/openextra/studio`. It provides:
+
+- **Providers & Quick Setup**: one-click presets for all 14 providers that pre-fill `api_type`, `base_url`, default TTS/STT models, and voices.
+- **Accounts & Adaptation**: list, add, edit, test upstream connectivity, set per-account default TTS/STT models & voices, and configure custom endpoint path overrides.
+- **Speech Studio (TTS)**: interactive TTS workbench for both OpenExtra accounts and authorized CPA Proxy Grok TTS, with voice/format/speed controls, instant playback, download, and copyable `curl`.
+- **Transcription Studio (STT)**: drag-and-drop file upload plus in-browser microphone recording (16 kHz WAV) for one-click transcription.
+- **Codex & Grok Live Studio**: full-duplex Codex `gpt-realtime` WebSocket voice, `gpt-live-1-codex` WebRTC voice, Grok TTS, Codex/Grok image generation, and Grok Imagine video generation with status polling.
+- **Plugin Config & YAML**: live runtime configuration editor (`POST /v0/management/plugins/openextra/config`) with a ready-to-paste `config.yaml` generator.
 
 ### OpenExtra endpoint overrides
 
@@ -271,7 +295,7 @@ The tests cover request-envelope shapes, header fingerprints, streaming parsers,
 
 - `vibe_0.2.4_linux_amd64.zip`
 - `command_0.2.4_linux_amd64.zip`
-- `openextra_0.2.0_linux_amd64.zip`
+- `openextra_0.3.0_linux_amd64.zip`
 - `checksums.txt`
 
 The registry lists all three plugins for GitHub-release installation. Each archive contains only its plugin shared library at the zip root. The release packaging script produces Linux x86-64 artifacts only.

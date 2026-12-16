@@ -4,12 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
-var pluginVersion = "0.2.0"
+var pluginVersion = "0.3.0"
 
 type rpcAuthStart struct {
 	pluginapi.AuthLoginStartRequest
@@ -64,11 +65,11 @@ func registration() any {
 			Name:             pluginName,
 			Version:          pluginVersion,
 			Author:           "EGD-corp",
-			GitHubRepository: "https://github.com/gavanduffy/cmd-provider-plugin",
+			GitHubRepository: "https://github.com/gavanduffy/cpa-provider",
 			Logo:             "https://openai.com/favicon.ico",
 			ConfigFields: []pluginapi.ConfigField{
 				{Name: "api_base", Type: pluginapi.ConfigFieldTypeString, Default: "https://api.openai.com", Description: "Default API origin; each credential may override it with base_url."},
-				{Name: "api_type", Type: pluginapi.ConfigFieldTypeString, Default: "openai", Description: "Default API family (openai, azure, ...); each credential may override it with api_type."},
+				{Name: "api_type", Type: pluginapi.ConfigFieldTypeString, Default: "openai", Description: "Default API family (openai, fish, breeze, elevenlabs, deepgram, cartesia, assemblyai, groq, gemini, xai, mistral, kokoro, siliconflow, deepinfra, together, azure); each credential may override it with api_type."},
 				{Name: "organization", Type: pluginapi.ConfigFieldTypeString, Default: "", Description: "Optional OpenAI-Organization header sent upstream."},
 				{Name: "project", Type: pluginapi.ConfigFieldTypeString, Default: "", Description: "Optional OpenAI-Project header sent upstream."},
 				{Name: "speech_model", Type: pluginapi.ConfigFieldTypeString, Default: "tts-1", Description: "Upstream TTS model; CPA normalizes speech requests to xAI names so the real model comes from here."},
@@ -149,6 +150,10 @@ func handleMethod(method string, raw []byte) (any, error) {
 		return map[string]any{
 			"routes": managementRoutes(),
 			"resources": []map[string]any{
+				{"path": "/studio", "menu": "OpenExtra Studio", "description": "Configure TTS/STT providers (Fish, Breeze, ElevenLabs, Deepgram, Cartesia, Groq, Kokoro, ...), manage accounts, adapt endpoints, and test speech, transcription, Codex/Grok voice & media."},
+				{"path": "/studio.css", "menu": "", "description": "OpenExtra Studio stylesheet."},
+				{"path": "/app.mjs", "menu": "", "description": "OpenExtra Studio web application."},
+				{"path": "/realtime.mjs", "menu": "", "description": "OpenExtra Studio realtime WebSocket voice engine."},
 				{"path": "/logo.svg", "menu": "", "description": "OpenExtra plugin mark."},
 				{"path": "/icon.svg", "menu": "", "description": "Compact OpenExtra plugin mark."},
 			},
@@ -159,9 +164,16 @@ func handleMethod(method string, raw []byte) (any, error) {
 			return nil, err
 		}
 		sender := cpaSender{callbackID: r.CallbackID}
-		switch r.Path {
+		reqPath := strings.TrimPrefix(r.Path, "/v0/management")
+		switch reqPath {
 		case accountsPath:
-			return handleAccounts(r.ManagementRequest)
+			return handleAccounts(r.ManagementRequest, r.CallbackID)
+		case providersPath:
+			return handleProviders(r.ManagementRequest)
+		case configPath:
+			return handleConfig(r.ManagementRequest)
+		case testPath:
+			return handleTestConnection(r.ManagementRequest, r.CallbackID, sender)
 		case speechPath, transcriptionsPath, imagesPath:
 			return handleMedia(r.ManagementRequest, r.CallbackID, sender)
 		}

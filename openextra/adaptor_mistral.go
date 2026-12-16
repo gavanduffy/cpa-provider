@@ -37,6 +37,35 @@ func init() { RegisterAdaptor(mistralAdaptor{}) }
 func (mistralAdaptor) ID() string          { return "mistral" }
 func (mistralAdaptor) DisplayName() string { return "Mistral AI" }
 
+func (mistralAdaptor) Meta() ProviderMeta {
+	return ProviderMeta{
+		ID:              "mistral",
+		DisplayName:     "Mistral AI",
+		Category:        "multimodal",
+		DefaultBaseURL:  "https://api.mistral.ai",
+		AuthHeader:      "Authorization: Bearer <key>",
+		AuthHint:        "Mistral La Plateforme API key",
+		DefaultTTSModel: "voxtral-mini-latest",
+		DefaultSTTModel: "voxtral-mini-transcribe-2507",
+		DefaultVoice:    "alloy",
+		Capabilities:    ProviderCapabilities{Chat: true, Images: false, TTS: true, STT: true, Discovery: true},
+		TTSModels: []ModelPreset{
+			{ID: "voxtral-mini-latest", Name: "Voxtral Mini", Kind: "tts", Description: "Mistral voice synthesis"},
+		},
+		STTModels: []ModelPreset{
+			{ID: "voxtral-mini-transcribe-2507", Name: "Voxtral Mini Transcribe", Kind: "stt", Description: "Fast multilingual Mistral transcription"},
+			{ID: "voxtral-small-latest", Name: "Voxtral Small", Kind: "stt", Description: "High-accuracy Voxtral audio understanding & STT"},
+			{ID: "voxtral-mini-latest", Name: "Voxtral Mini", Kind: "stt", Description: "Compact Voxtral STT model"},
+		},
+		Voices: []VoicePreset{
+			{ID: "alloy", Name: "Alloy"}, {ID: "nova", Name: "Nova"}, {ID: "shimmer", Name: "Shimmer"},
+		},
+		OutputFormats: []string{"mp3", "wav", "flac", "opus"},
+		Notes:         "Serves Mistral chat, Voxtral transcription, and speech. Image generation is not supported by Mistral.",
+		DocsURL:       "https://docs.mistral.ai/",
+	}
+}
+
 func (a mistralAdaptor) ImagePath(model string, edits bool) (string, error) {
 	return "", pluginabi.NewError("not_supported", "Mistral does not offer image generation; use an openai or azure credential", http.StatusNotImplemented)
 }

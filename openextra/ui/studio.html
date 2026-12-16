@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenExtra Studio · CLIProxyAPI</title>
+  <link rel="stylesheet" href="./studio.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-wrap">
+      <a class="brand" href="./studio">
+        <img class="brand-icon" src="./icon.svg" alt="" width="24" height="24">
+        <span>OpenExtra Studio</span>
+      </a>
+      <span id="versionPill" class="pill muted">v0.3.0</span>
+      <span id="mgmtBadge" class="pill">Management: Disconnected</span>
+      <span id="proxyBadge" class="pill">Proxy: Disconnected</span>
+    </div>
+    <div class="topbar-actions">
+      <a class="link-btn" href="/management.html" target="_top">← Back to Management</a>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="connect-bar card">
+      <form id="connectForm" class="connect-grid">
+        <div class="field">
+          <label for="mgmtKey">Management Key <span class="hint-inline">(config, accounts, Fish/Breeze/ElevenLabs/Deepgram/STT/TTS)</span></label>
+          <input id="mgmtKey" type="password" autocomplete="off" placeholder="CLIProxyAPI management secret key">
+        </div>
+        <div class="field">
+          <label for="proxyKey">Proxy Client Key <span class="hint-inline">(Codex Realtime/WebRTC, Grok TTS/Image/Video, /v1/models)</span></label>
+          <input id="proxyKey" type="password" autocomplete="off" placeholder="Client API key from API Keys tab">
+        </div>
+        <div class="connect-actions">
+          <button id="connectBtn" class="btn primary" type="submit">Connect</button>
+          <button id="disconnectBtn" class="btn" type="button">Disconnect</button>
+        </div>
+      </form>
+      <div id="globalNotice" class="notice" role="status" aria-live="polite">
+        Enter your Management Key to configure all 16 TTS/STT providers (Fish, Breeze, ElevenLabs, Deepgram, Cartesia, AssemblyAI, Groq, Gemini, xAI, ...) &amp; accounts, and/or a Proxy Client Key for Codex &amp; Grok voice/media. Keys stay only in page memory.
+      </div>
+    </section>
+
+    <nav class="tabs" role="tablist" aria-label="OpenExtra Studio sections">
+      <button type="button" class="tab active" data-tab="providers" role="tab" aria-selected="true">Providers &amp; Quick Setup</button>
+      <button type="button" class="tab" data-tab="accounts" role="tab" aria-selected="false">Accounts &amp; Adaptation <span id="accountCountBadge" class="count-pill">0</span></button>
+      <button type="button" class="tab" data-tab="tts" role="tab" aria-selected="false">Speech Studio (TTS)</button>
+      <button type="button" class="tab" data-tab="stt" role="tab" aria-selected="false">Transcription Studio (STT)</button>
+      <button type="button" class="tab" data-tab="proxy" role="tab" aria-selected="false">Codex &amp; Grok Live</button>
+      <button type="button" class="tab" data-tab="config" role="tab" aria-selected="false">Plugin Config &amp; YAML</button>
+    </nav>
+
+    <!-- TAB 1: PROVIDERS & QUICK SETUP -->
+    <section id="tab-providers" class="panel active">
+      <div class="panel-head">
+        <div>
+          <h2>TTS &amp; STT Provider Catalog</h2>
+          <p class="sub">Pick any provider to auto-fill its base URL, wire adaptor, models, and voices. You only need to paste your API key.</p>
+        </div>
+        <div class="filter-bar">
+          <input id="providerSearch" type="search" placeholder="Search Fish, Breeze, ElevenLabs, Deepgram, Whisper...">
+          <select id="providerFilter">
+            <option value="all">All categories</option>
+            <option value="speech">Dedicated Speech (TTS/STT)</option>
+            <option value="multimodal">Multimodal (Chat + Audio)</option>
+            <option value="gateway">Open-Weight Gateways</option>
+            <option value="local">Local / Self-Hosted</option>
+          </select>
+        </div>
+      </div>
+      <div id="providerStats" class="stats-row"></div>
+      <div id="providerGrid" class="provider-grid"></div>
+    </section>
+
+    <!-- TAB 2: ACCOUNTS & ADAPTATION -->
+    <section id="tab-accounts" class="panel" hidden>
+      <div class="split-2">
+        <div class="card">
+          <div class="card-head">
+            <h3>Configured OpenExtra Accounts</h3>
+            <button id="refreshAccountsBtn" class="btn small" type="button">Refresh</button>
+          </div>
+          <div id="accountsList" class="stack">
+            <p class="muted">Connect with your Management Key to view and manage accounts.</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3 id="accountFormTitle">Add Provider Account</h3>
+            <button id="resetAccountFormBtn" class="btn small" type="button">New</button>
+          </div>
+          <form id="accountForm" class="form-stack">
+            <input id="accFileName" type="hidden">
+            <div class="row-2">
+              <div class="field">
+                <label for="accType">Provider Adaptor (api_type)</label>
+                <select id="accType"></select>
+              </div>
+              <div class="field">
+                <label for="accLabel">Friendly Label</label>
+                <input id="accLabel" type="text" placeholder="e.g. fish-main, breeze-prod">
+              </div>
+            </div>
+            <div class="field">
+              <label for="accKey">API Key <span id="accKeyHint" class="hint-inline"></span></label>
+              <input id="accKey" type="password" autocomplete="off" placeholder="Paste provider API key (leave blank when editing to keep existing)">
+            </div>
+            <div class="field">
+              <label for="accBaseURL">Upstream Base URL</label>
+              <input id="accBaseURL" type="url" placeholder="https://api.fish.audio">
+            </div>
+            <div class="row-3">
+              <div class="field">
+                <label for="accSpeechModel">Default TTS Model</label>
+                <input id="accSpeechModel" type="text" list="accTtsModelsList" placeholder="s3-pro">
+                <datalist id="accTtsModelsList"></datalist>
+              </div>
+              <div class="field">
+                <label for="accSTTModel">Default STT Model</label>
+                <input id="accSTTModel" type="text" list="accSttModelsList" placeholder="transcribe-2-pro">
+                <datalist id="accSttModelsList"></datalist>
+              </div>
+              <div class="field">
+                <label for="accDefaultVoice">Default Voice / Reference ID</label>
+                <input id="accDefaultVoice" type="text" list="accVoicesList" placeholder="Optional default voice">
+                <datalist id="accVoicesList"></datalist>
+              </div>
+            </div>
+            <details class="sub-details">
+              <summary>Advanced: Organization, Project &amp; Endpoint Path Overrides</summary>
+              <div class="row-2">
+                <div class="field">
+                  <label for="accOrg">OpenAI-Organization (optional)</label>
+                  <input id="accOrg" type="text" placeholder="org-...">
+                </div>
+                <div class="field">
+                  <label for="accProject">OpenAI-Project (optional)</label>
+                  <input id="accProject" type="text" placeholder="proj_...">
+                </div>
+              </div>
+              <div class="field">
+                <label for="accEndpoints">Endpoint Overrides (one per line: <code>speech=/v1/tts</code>)</label>
+                <textarea id="accEndpoints" rows="3" placeholder="speech=/custom/audio/speech&#10;transcriptions=/custom/audio/transcriptions"></textarea>
+              </div>
+            </details>
+            <div class="actions-row">
+              <button id="saveAccountBtn" class="btn primary" type="submit">Save Account</button>
+              <button id="testAccountBtn" class="btn" type="button">Test Connection</button>
+              <span id="accountFormStatus" class="status-text"></span>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: SPEECH STUDIO (TTS) -->
+    <section id="tab-tts" class="panel" hidden>
+      <div class="split-2">
+        <div class="card">
+          <div class="card-head">
+            <h3>Synthesize Speech (TTS)</h3>
+            <span id="ttsModeBadge" class="pill">Ready</span>
+          </div>
+          <form id="ttsForm" class="form-stack">
+            <div class="row-2">
+              <div class="field">
+                <label for="ttsTarget">Target Account / Route</label>
+                <select id="ttsTarget"></select>
+              </div>
+              <div class="field">
+                <label for="ttsModel">TTS Model</label>
+                <input id="ttsModel" type="text" list="ttsModelOptions" placeholder="Select or type model ID">
+                <datalist id="ttsModelOptions"></datalist>
+              </div>
+            </div>
+            <div class="row-3">
+              <div class="field">
+                <label for="ttsVoice">Voice / Reference ID</label>
+                <input id="ttsVoice" type="text" list="ttsVoiceOptions" placeholder="Select or paste voice ID">
+                <datalist id="ttsVoiceOptions"></datalist>
+              </div>
+              <div class="field">
+                <label for="ttsFormat">Output Format</label>
+                <select id="ttsFormat">
+                  <option value="mp3">mp3</option>
+                  <option value="wav">wav</option>
+                  <option value="opus">opus</option>
+                  <option value="flac">flac</option>
+                  <option value="aac">aac</option>
+                  <option value="pcm">pcm</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="ttsSpeed">Speed: <span id="ttsSpeedVal">1.0x</span></label>
+                <input id="ttsSpeed" type="range" min="0.5" max="2.0" step="0.05" value="1.0">
+              </div>
+            </div>
+            <div class="field">
+              <label for="ttsInput">Text to Speak</label>
+              <textarea id="ttsInput" rows="5" required maxlength="10000">Welcome to OpenExtra Studio. You can now synthesize natural speech with Fish Audio, Breeze TTS, ElevenLabs, Deepgram, Cartesia, Groq, Kokoro, and Grok through CLIProxyAPI.</textarea>
+            </div>
+            <div class="actions-row">
+              <button id="ttsRunBtn" class="btn primary" type="submit">Generate Speech ▶</button>
+              <button id="ttsCopyCurlBtn" class="btn" type="button">Copy cURL</button>
+              <span id="ttsStatus" class="status-text"></span>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Audio Output</h3>
+            <span id="ttsMeta" class="muted"></span>
+          </div>
+          <div id="ttsOutput" class="media-box">
+            <p class="muted">Generated audio will appear here with instant playback and download.</p>
+          </div>
+          <div class="field">
+            <label>Equivalent cURL Request</label>
+            <pre id="ttsCurlPreview" class="code-box">Select an account and text to preview the cURL command.</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: TRANSCRIPTION STUDIO (STT) -->
+    <section id="tab-stt" class="panel" hidden>
+      <div class="split-2">
+        <div class="card">
+          <div class="card-head">
+            <h3>Speech-to-Text (STT)</h3>
+            <span id="sttModeBadge" class="pill">Ready</span>
+          </div>
+          <form id="sttForm" class="form-stack">
+            <div class="row-2">
+              <div class="field">
+                <label for="sttTarget">STT Account</label>
+                <select id="sttTarget"></select>
+              </div>
+              <div class="field">
+                <label for="sttModel">STT Model</label>
+                <input id="sttModel" type="text" list="sttModelOptions" placeholder="Select or type STT model ID">
+                <datalist id="sttModelOptions"></datalist>
+              </div>
+            </div>
+            <div class="row-2">
+              <div class="field">
+                <label for="sttLanguage">Language (optional ISO-639-1)</label>
+                <input id="sttLanguage" type="text" placeholder="e.g. en, zh, ja, es, fr (blank = auto)">
+              </div>
+              <div class="field">
+                <label for="sttPrompt">Context Prompt (optional)</label>
+                <input id="sttPrompt" type="text" placeholder="Names, terms, or style hints">
+              </div>
+            </div>
+            <div class="field">
+              <label for="sttFile">Upload Audio File (up to 25 MB) or Record Below</label>
+              <input id="sttFile" type="file" accept="audio/*,video/mp4,video/webm">
+            </div>
+            <div class="actions-row">
+              <button id="sttRecordBtn" class="btn" type="button">● Record Mic</button>
+              <button id="sttRunBtn" class="btn primary" type="submit">Transcribe Audio ↗</button>
+              <span id="sttStatus" class="status-text"></span>
+            </div>
+            <audio id="sttPreviewAudio" controls hidden></audio>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Transcript Output</h3>
+            <div class="actions-row">
+              <button id="sttCopyBtn" class="btn small" type="button">Copy Text</button>
+              <button id="sttDownloadBtn" class="btn small" type="button">Download .txt</button>
+            </div>
+          </div>
+          <textarea id="sttTranscript" rows="9" readonly placeholder="Transcription result will appear here..."></textarea>
+          <details class="sub-details">
+            <summary>Raw Provider JSON</summary>
+            <pre id="sttRawJson" class="code-box">No transcription yet.</pre>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: CODEX & GROK LIVE STUDIO -->
+    <section id="tab-proxy" class="panel" hidden>
+      <div class="split-2">
+        <div class="card">
+          <div class="card-head">
+            <h3>Codex Realtime &amp; GPT-Live Voice</h3>
+            <span id="voiceRouteBadge" class="pill">Connect Proxy Key</span>
+          </div>
+          <p class="sub">Uses your authorized Codex OAuth provider on CLIProxyAPI. WebSocket avoids UDP/WebRTC NAT issues.</p>
+          <form id="voiceForm" class="form-stack">
+            <div class="row-2">
+              <div class="field">
+                <label for="voiceModel">Voice Model &amp; Transport</label>
+                <select id="voiceModel">
+                  <option value="ws:gpt-realtime">gpt-realtime (WebSocket · Recommended)</option>
+                  <option value="ws:gpt-realtime-1.5">gpt-realtime-1.5 (WebSocket)</option>
+                  <option value="ws:gpt-realtime-2">gpt-realtime-2 (WebSocket)</option>
+                  <option value="ws:gpt-realtime-mini">gpt-realtime-mini (WebSocket)</option>
+                  <option value="webrtc:gpt-live-1-codex">gpt-live-1-codex (Codex WebRTC)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="voiceSpeaker">Voice</label>
+                <select id="voiceSpeaker">
+                  <option value="marin">marin</option>
+                  <option value="cedar">cedar</option>
+                  <option value="alloy">alloy</option>
+                  <option value="ash">ash</option>
+                  <option value="coral">coral</option>
+                  <option value="sage">sage</option>
+                  <option value="verse">verse</option>
+                </select>
+              </div>
+            </div>
+            <div class="field">
+              <label for="voiceInstructions">System Instructions</label>
+              <textarea id="voiceInstructions" rows="3">You are a warm, concise voice assistant running through CLIProxyAPI.</textarea>
+            </div>
+            <div class="actions-row">
+              <button id="voiceStartBtn" class="btn primary" type="submit">Start Voice Session</button>
+              <button id="voiceMuteBtn" class="btn" type="button" hidden>Mute Mic</button>
+              <button id="voiceStopBtn" class="btn danger" type="button" disabled>Stop</button>
+              <span id="voiceStatus" class="status-text">Idle</span>
+            </div>
+          </form>
+          <audio id="voiceRemoteAudio" controls hidden></audio>
+          <div id="voiceReplyAudio" class="media-box compact" hidden></div>
+          <pre id="voiceTranscript" class="code-box" hidden></pre>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Grok &amp; Codex Image / Video / Speech</h3>
+            <span id="proxyModelsCount" class="pill">0 proxy models</span>
+          </div>
+          <form id="proxyMediaForm" class="form-stack">
+            <div class="row-2">
+              <div class="field">
+                <label for="proxyMediaModel">Proxy Model</label>
+                <select id="proxyMediaModel">
+                  <optgroup label="Grok Speech (xAI)">
+                    <option value="speech:grok-tts">grok-tts (Grok Speech)</option>
+                    <option value="speech:grok-voice-tts-1.0">grok-voice-tts-1.0 (Grok Speech)</option>
+                  </optgroup>
+                  <optgroup label="Codex Images (ChatGPT / Codex)">
+                    <option value="image:gpt-image-1.5">gpt-image-1.5</option>
+                    <option value="image:gpt-image-2">gpt-image-2</option>
+                    <option value="image:gpt-image-2.5">gpt-image-2.5</option>
+                  </optgroup>
+                  <optgroup label="Grok Imagine Images">
+                    <option value="image:grok-imagine-image">grok-imagine-image</option>
+                    <option value="image:grok-imagine-image-2.0">grok-imagine-image-2.0</option>
+                  </optgroup>
+                  <optgroup label="Grok Imagine Video">
+                    <option value="video:grok-imagine-video">grok-imagine-video</option>
+                    <option value="video:grok-imagine-video-1.5">grok-imagine-video-1.5</option>
+                  </optgroup>
+                </select>
+              </div>
+              <div class="field">
+                <label for="proxyMediaExtra">Voice / Size / Duration</label>
+                <select id="proxyMediaExtra"></select>
+              </div>
+            </div>
+            <div class="field">
+              <label for="proxyMediaPrompt">Prompt / Text</label>
+              <textarea id="proxyMediaPrompt" rows="4">Hello! This is Grok speaking live through CLIProxyAPI.</textarea>
+            </div>
+            <div class="actions-row">
+              <button id="proxyMediaRunBtn" class="btn primary" type="submit">Run ↗</button>
+              <button id="proxyMediaStopBtn" class="btn" type="button" disabled>Stop</button>
+              <span id="proxyMediaStatus" class="status-text"></span>
+            </div>
+          </form>
+          <div id="proxyMediaOutput" class="media-box">
+            <p class="muted">Grok speech, Codex/Grok images, and Grok videos render here.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 6: PLUGIN CONFIG & YAML -->
+    <section id="tab-config" class="panel" hidden>
+      <div class="split-2">
+        <div class="card">
+          <div class="card-head">
+            <h3>Live OpenExtra Configuration</h3>
+            <button id="reloadConfigBtn" class="btn small" type="button">Reload</button>
+          </div>
+          <form id="configForm" class="form-stack">
+            <div class="row-2">
+              <div class="field">
+                <label for="cfgApiType">Default Provider (api_type)</label>
+                <select id="cfgApiType"></select>
+              </div>
+              <div class="field">
+                <label for="cfgMaxConc">Max Concurrency (1–100)</label>
+                <input id="cfgMaxConc" type="number" min="1" max="100" value="3">
+              </div>
+            </div>
+            <div class="field">
+              <label for="cfgApiBase">Default API Base URL (api_base)</label>
+              <input id="cfgApiBase" type="url" placeholder="https://api.openai.com">
+            </div>
+            <div class="row-3">
+              <div class="field">
+                <label for="cfgSpeechModel">Default Speech Model</label>
+                <input id="cfgSpeechModel" type="text" placeholder="tts-1">
+              </div>
+              <div class="field">
+                <label for="cfgSTTModel">Default STT Model</label>
+                <input id="cfgSTTModel" type="text" placeholder="whisper-1">
+              </div>
+              <div class="field">
+                <label for="cfgImageModel">Default Image Model</label>
+                <input id="cfgImageModel" type="text" placeholder="gpt-image-1">
+              </div>
+            </div>
+            <div class="row-2">
+              <div class="field">
+                <label for="cfgOrg">Default Organization</label>
+                <input id="cfgOrg" type="text" placeholder="Optional">
+              </div>
+              <div class="field">
+                <label for="cfgProject">Default Project</label>
+                <input id="cfgProject" type="text" placeholder="Optional">
+              </div>
+            </div>
+            <label class="checkbox-row">
+              <input id="cfgClaimSpeech" type="checkbox">
+              <span><strong>claim_speech_models</strong> — Route generic <code>/v1/audio/speech</code> names (<code>tts-1</code>, <code>tts-1-hd</code>, <code>gpt-4o-mini-tts</code>, <code>grok-tts</code>) through OpenExtra</span>
+            </label>
+            <div class="field">
+              <label for="cfgEndpoints">Global Endpoint Overrides (one per line: <code>speech=/v1/tts</code>)</label>
+              <textarea id="cfgEndpoints" rows="3" placeholder="speech=/v1/audio/speech&#10;transcriptions=/v1/audio/transcriptions"></textarea>
+            </div>
+            <div class="actions-row">
+              <button id="saveConfigBtn" class="btn primary" type="submit">Apply Live Configuration</button>
+              <span id="configStatus" class="status-text"></span>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Ready-to-Paste config.yaml</h3>
+            <button id="copyYamlBtn" class="btn small" type="button">Copy YAML</button>
+          </div>
+          <p class="sub">Live changes take effect immediately in memory. Paste this snippet into CLIProxyAPI's <code>config.yaml</code> to persist across restarts.</p>
+          <pre id="yamlPreview" class="code-box tall">Connect with your Management Key to inspect and edit live configuration.</pre>
+        </div>
+      </div>
+    </section>
+
+    <details class="diagnostics card">
+      <summary>Diagnostics &amp; Last API Exchange</summary>
+      <pre id="diagnosticsLog" class="code-box">No requests yet.</pre>
+    </details>
+  </main>
+</body>
+</html>

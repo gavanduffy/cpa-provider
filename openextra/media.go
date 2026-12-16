@@ -63,7 +63,7 @@ func restampMultipartModel(payload []byte, model string, contentType string, ext
 	if err != nil {
 		return nil, "", pluginabi.NewError("invalid_request", "cannot read multipart request", 400)
 	}
-	defer func() { _ = form.RemoveAll }()
+	defer func() { _ = form.RemoveAll() }()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	if err := writer.WriteField("model", model); err != nil {
@@ -167,6 +167,8 @@ func upstreamError(status int, body []byte) error {
 func upstreamMessage(body []byte) string {
 	var doc struct {
 		Message string `json:"message"`
+		Detail  any    `json:"detail"`
+		ErrMsg  string `json:"err_msg"`
 		Error   struct {
 			Message string `json:"message"`
 			Code    string `json:"code"`
@@ -175,5 +177,136 @@ func upstreamMessage(body []byte) string {
 	if json.Unmarshal(body, &doc) != nil {
 		return ""
 	}
-	return firstNonEmpty(doc.Error.Message, doc.Error.Code, doc.Message)
+	detailStr := ""
+	switch v := doc.Detail.(type) {
+	case string:
+		detailStr = v
+	case map[string]any:
+		if m, ok := v["message"].(string); ok {
+			detailStr = m
+		}
+	}
+	return firstNonEmpty(doc.Error.Message, doc.Error.Code, doc.Message, doc.ErrMsg, detailStr)
+}
+
+type parsedAudioUpload struct {
+	Filename    string
+	ContentType string
+	Data        []byte
+	Fields      map[string]string
+}
+
+// extractMultipartAudio reads the first uploaded audio file (under "file" or
+// "audio") and all text fields from an inbound multipart/form-data upload.
+func extractMultipartAudio(payload []byte, contentType string) (parsedAudioUpload, error) {
+	mediaType, params, err := mime.ParseMediaType(contentType)
+	if err != nil || !strings.HasPrefix(strings.ToLower(strings.TrimSpace(mediaType)), "multipart/") {
+		return parsedAudioUpload{}, pluginabi.NewError("invalid_request", "multipart audio upload is required", 400)
+	}
+	boundary := strings.TrimSpace(params["boundary"])
+	if boundary == "" {
+		return parsedAudioUpload{}, pluginabi.NewError("invalid_request", "multipart boundary is missing", 400)
+	}
+	reader := multipart.NewReader(bytes.NewReader(payload), boundary)
+	form, err := reader.ReadForm(32 << 20)
+	if err != nil {
+		return parsedAudioUpload{}, pluginabi.NewError("invalid_request", "cannot read multipart upload", 400)
+	}
+	defer func() { _ = form.RemoveAll() }()
+
+	fields := make(map[string]string, len(form.Value))
+	for k, vals := range form.Value {
+		if len(vals) > 0 {
+			fields[k] = strings.TrimSpace(vals[0])
+		}
+	}
+	var fh *multipart.FileHeader
+	for _, key := range []string{"file", "audio"} {
+		if list := form.File[key]; len(list) > 0 && list[0] != nil {
+			fh = list[0]
+			break
+		}
+	}
+	if fh == nil {
+		for _, list := range form.File {
+			if len(list) > 0 && list[0] != nil {
+				fh = list[0]
+				break
+			}
+		}
+	}
+	if fh == nil {
+		return parsedAudioUpload{}, pluginabi.NewError("invalid_request", "audio file part is required", 400)
+	}
+	src, err := fh.Open()
+	if err != nil {
+		return parsedAudioUpload{}, pluginabi.NewError("invalid_request", "cannot open uploaded audio file", 400)
+	}
+	defer func() { _ = src.Close() }()
+	data, err := io.ReadAll(io.LimitReader(src, maxManagementMediaBytes+1))
+	if err != nil || len(data) == 0 {
+		return parsedAudioUpload{}, pluginabi.NewError("invalid_request", "uploaded audio file is empty", 400)
+	}
+	if len(data) > maxManagementMediaBytes {
+		return parsedAudioUpload{}, pluginabi.NewError("invalid_request", "uploaded audio file is too large", 413)
+	}
+	ct := strings.TrimSpace(fh.Header.Get("Content-Type"))
+	if ct == "" {
+		ct = inferAudioContentType(fh.Filename)
+	}
+	return parsedAudioUpload{
+		Filename:    firstNonEmpty(fh.Filename, "audio.mp3"),
+		ContentType: ct,
+		Data:        data,
+		Fields:      fields,
+	}, nil
+}
+
+// buildMultipartAudio encodes an audio buffer and text fields into a fresh
+// multipart/form-data body using the provider's expected file field name.
+func buildMultipartAudio(fileField string, upload parsedAudioUpload, fields map[string]string) ([]byte, string, error) {
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	for k, v := range fields {
+		if strings.TrimSpace(v) == "" {
+			continue
+		}
+		if err := writer.WriteField(k, v); err != nil {
+			return nil, "", pluginabi.NewError("invalid_request", "cannot encode multipart fields", 400)
+		}
+	}
+	header := make(textproto.MIMEHeader)
+	header.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="%s"`, fileField, upload.Filename))
+	header.Set("Content-Type", firstNonEmpty(upload.ContentType, "application/octet-stream"))
+	part, err := writer.CreatePart(header)
+	if err != nil {
+		return nil, "", pluginabi.NewError("invalid_request", "cannot create multipart file part", 400)
+	}
+	if _, err := part.Write(upload.Data); err != nil {
+		return nil, "", pluginabi.NewError("invalid_request", "cannot write multipart audio data", 400)
+	}
+	if err := writer.Close(); err != nil {
+		return nil, "", pluginabi.NewError("invalid_request", "cannot close multipart body", 400)
+	}
+	return buf.Bytes(), writer.FormDataContentType(), nil
+}
+
+func inferAudioContentType(filename string) string {
+	lower := strings.ToLower(strings.TrimSpace(filename))
+	switch {
+	case strings.HasSuffix(lower, ".wav"):
+		return "audio/wav"
+	case strings.HasSuffix(lower, ".ogg"), strings.HasSuffix(lower, ".opus"):
+		return "audio/ogg"
+	case strings.HasSuffix(lower, ".flac"):
+		return "audio/flac"
+	case strings.HasSuffix(lower, ".m4a"):
+		return "audio/mp4"
+	case strings.HasSuffix(lower, ".webm"):
+		return "audio/webm"
+	case strings.HasSuffix(lower, ".mp4"):
+		return "video/mp4"
+	default:
+		return "audio/mpeg"
+	}
 }

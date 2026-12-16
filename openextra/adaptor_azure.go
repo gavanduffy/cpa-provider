@@ -20,6 +20,35 @@ func init() { RegisterAdaptor(azureAdaptor{}) }
 func (azureAdaptor) ID() string          { return "azure" }
 func (azureAdaptor) DisplayName() string { return "Azure OpenAI" }
 
+func (azureAdaptor) Meta() ProviderMeta {
+	return ProviderMeta{
+		ID:              "azure",
+		DisplayName:     "Azure OpenAI",
+		Category:        "multimodal",
+		DefaultBaseURL:  "https://your-resource.openai.azure.com",
+		AuthHeader:      "api-key: <key>",
+		AuthHint:        "Azure OpenAI resource key",
+		DefaultTTSModel: "tts",
+		DefaultSTTModel: "whisper",
+		DefaultVoice:    "alloy",
+		Capabilities:    ProviderCapabilities{Chat: true, Images: true, TTS: true, STT: true, Discovery: true},
+		TTSModels: []ModelPreset{
+			{ID: "tts", Name: "Azure TTS Deployment", Kind: "tts", Description: "Your Azure TTS deployment name"},
+			{ID: "tts-hd", Name: "Azure TTS HD Deployment", Kind: "tts", Description: "Your Azure TTS-HD deployment name"},
+		},
+		STTModels: []ModelPreset{
+			{ID: "whisper", Name: "Azure Whisper Deployment", Kind: "stt", Description: "Your Azure Whisper deployment name"},
+		},
+		Voices: []VoicePreset{
+			{ID: "alloy", Name: "Alloy"}, {ID: "echo", Name: "Echo"}, {ID: "fable", Name: "Fable"},
+			{ID: "onyx", Name: "Onyx"}, {ID: "nova", Name: "Nova"}, {ID: "shimmer", Name: "Shimmer"},
+		},
+		OutputFormats: []string{"mp3", "opus", "aac", "flac", "wav", "pcm"},
+		Notes:         "Routes by deployment name using api-key header and api-version=" + azureAPIVersion + ".",
+		DocsURL:       "https://learn.microsoft.com/azure/ai-services/openai/",
+	}
+}
+
 func (azureAdaptor) Headers(c credential) map[string]string {
 	return map[string]string{
 		"api-key":    c.APIKey,

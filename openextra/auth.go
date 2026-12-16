@@ -25,20 +25,23 @@ func parseAuth(req pluginapi.AuthParseRequest) (pluginapi.AuthParseResponse, err
 	if raw.Type != "" && raw.Type != providerID && raw.Type != "openai-compatible" && raw.Type != "openai_compatible" {
 		return pluginapi.AuthParseResponse{Handled: false}, nil
 	}
-	key := strings.TrimSpace(raw.APIKey)
-	if key == "" || strings.ContainsAny(key, "\r\n\t ") {
-		return pluginapi.AuthParseResponse{}, errors.New("OpenExtra auth record has no usable API key")
-	}
-	base := strings.TrimRight(strings.TrimSpace(raw.BaseURL), "/")
-	if base == "" {
-		base = getConfig().APIBase
-	}
 	apiType := strings.ToLower(strings.TrimSpace(raw.APIType))
 	if apiType == "" {
 		apiType = getConfig().APIType
 	}
 	if _, err := adaptorFor(apiType); err != nil {
 		return pluginapi.AuthParseResponse{}, err
+	}
+	key := strings.TrimSpace(raw.APIKey)
+	if key == "" && adaptorAllowsEmptyKey(apiType) {
+		key = "local"
+	}
+	if key == "" || strings.ContainsAny(key, "\r\n\t ") {
+		return pluginapi.AuthParseResponse{}, errors.New("OpenExtra auth record has no usable API key")
+	}
+	base := strings.TrimRight(strings.TrimSpace(raw.BaseURL), "/")
+	if base == "" {
+		base = defaultBaseURLFor(apiType)
 	}
 	endpoints := map[string]string{}
 	for key, value := range raw.Endpoints {
@@ -55,7 +58,9 @@ func parseAuth(req pluginapi.AuthParseRequest) (pluginapi.AuthParseResponse, err
 	normalized, _ := json.Marshal(credential{
 		Type: providerID, APIKey: key, APIType: apiType, BaseURL: base,
 		Organization: strings.TrimSpace(raw.Organization), Project: strings.TrimSpace(raw.Project),
-		Label: strings.TrimSpace(raw.Label), Endpoints: endpoints,
+		Label: strings.TrimSpace(raw.Label), SpeechModel: strings.TrimSpace(raw.SpeechModel),
+		STTModel: strings.TrimSpace(raw.STTModel), DefaultVoice: strings.TrimSpace(raw.DefaultVoice),
+		Endpoints: endpoints,
 	})
 	var metadata map[string]any
 	_ = json.Unmarshal(normalized, &metadata)
@@ -65,6 +70,15 @@ func parseAuth(req pluginapi.AuthParseRequest) (pluginapi.AuthParseResponse, err
 	}
 	if proj := strings.TrimSpace(raw.Project); proj != "" {
 		attributes["project"] = proj
+	}
+	if sm := strings.TrimSpace(raw.SpeechModel); sm != "" {
+		attributes["speech_model"] = sm
+	}
+	if stt := strings.TrimSpace(raw.STTModel); stt != "" {
+		attributes["stt_model"] = stt
+	}
+	if dv := strings.TrimSpace(raw.DefaultVoice); dv != "" {
+		attributes["default_voice"] = dv
 	}
 	auth := pluginapi.AuthData{
 		Provider:    providerID,

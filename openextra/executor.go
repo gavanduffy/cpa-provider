@@ -147,22 +147,20 @@ func prepareRequest(req pluginapi.ExecutorRequest, stream bool) (requestPlan, er
 		if stream {
 			return plan, pluginabi.NewError("not_supported", "OpenExtra speech streaming is not supported", http.StatusNotImplemented)
 		}
-		body, err := a.PrepareSpeech(req.Payload, getConfig().SpeechModel)
+		speechModel := firstNonEmpty(c.SpeechModel, getConfig().SpeechModel)
+		speechPlan, err := buildSpeechPlan(a, c, req.Payload, speechModel)
 		if err != nil {
 			return plan, err
 		}
-		defaultPath, err := a.SpeechPath(getConfig().SpeechModel)
-		if err != nil {
-			return plan, err
-		}
-		path, err := resolveEndpoint(c, EndpointSpeech, defaultPath)
-		if err != nil {
-			return plan, err
+		speechHeaders := adaptorHeaders(a, c)
+		speechHeaders.Set("Content-Type", firstNonEmpty(speechPlan.ContentType, "application/json"))
+		for k, v := range speechPlan.Headers {
+			speechHeaders.Set(k, v)
 		}
 		plan = requestPlan{HTTP: pluginapi.HTTPRequest{
-			Method: http.MethodPost, URL: c.apiBase() + path,
-			Headers: headers, Body: body,
-		}, Model: model, Cred: c, Kind: kind}
+			Method: http.MethodPost, URL: c.apiBase() + speechPlan.Path,
+			Headers: speechHeaders, Body: speechPlan.Body,
+		}, Model: speechModel, Cred: c, Kind: kind}
 	default:
 		return plan, pluginabi.NewError("invalid_request", "unsupported execution format", 400)
 	}
@@ -212,6 +210,14 @@ func execute(req pluginapi.ExecutorRequest, sender httpSender) (pluginapi.Execut
 			Metadata: map[string]any{"upstream_host": "openai-compatible", "upstream_model": plan.Model},
 		}, nil
 	}
+	outPayload := bytes.Clone(resp.Body)
+	if plan.Kind == formatSpeech {
+		var normErr error
+		outPayload, contentType, normErr = normalizeSpeech(a, resp.Body, contentType)
+		if normErr != nil {
+			return pluginapi.ExecutorResponse{}, normErr
+		}
+	}
 	outHeaders := http.Header{}
 	if contentType != "" {
 		outHeaders.Set("Content-Type", contentType)
@@ -221,7 +227,7 @@ func execute(req pluginapi.ExecutorRequest, sender httpSender) (pluginapi.Execut
 		outHeaders.Set("Content-Type", "application/json")
 	}
 	return pluginapi.ExecutorResponse{
-		Payload:  bytes.Clone(resp.Body),
+		Payload:  outPayload,
 		Headers:  outHeaders,
 		Metadata: map[string]any{"upstream_host": "openai-compatible", "upstream_model": plan.Model},
 	}, nil

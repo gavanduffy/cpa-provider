@@ -13,7 +13,7 @@ DIST = ROOT / "dist"
 PLUGINS = (
     ("vibe", ROOT / "build" / "vibe.so", None),
     ("command", ROOT / "build" / "command.so", None),
-    ("openextra", ROOT / "build" / "openextra.so", "0.2.0"),
+    ("openextra", ROOT / "build" / "openextra.so", "0.3.0"),
 )
 
 

@@ -18,6 +18,40 @@ func init() { RegisterAdaptor(openAIAdaptor{}) }
 func (openAIAdaptor) ID() string          { return "openai" }
 func (openAIAdaptor) DisplayName() string { return "OpenAI-compatible" }
 
+func (openAIAdaptor) Meta() ProviderMeta {
+	return ProviderMeta{
+		ID:              "openai",
+		DisplayName:     "OpenAI / Compatible",
+		Category:        "multimodal",
+		DefaultBaseURL:  "https://api.openai.com",
+		AuthHeader:      "Authorization: Bearer <key>",
+		AuthHint:        "OpenAI API key (sk-...) or any OpenAI-compatible key",
+		DefaultTTSModel: "gpt-4o-mini-tts",
+		DefaultSTTModel: "gpt-4o-mini-transcribe",
+		DefaultVoice:    "alloy",
+		Capabilities:    ProviderCapabilities{Chat: true, Images: true, TTS: true, STT: true, Discovery: true},
+		TTSModels: []ModelPreset{
+			{ID: "gpt-4o-mini-tts", Name: "GPT-4o mini TTS", Kind: "tts", Description: "Expressive neural TTS with instruction steering"},
+			{ID: "tts-1", Name: "TTS-1", Kind: "tts", Description: "Low-latency OpenAI speech synthesis"},
+			{ID: "tts-1-hd", Name: "TTS-1 HD", Kind: "tts", Description: "High-definition OpenAI speech synthesis"},
+		},
+		STTModels: []ModelPreset{
+			{ID: "gpt-4o-transcribe", Name: "GPT-4o Transcribe", Kind: "stt", Description: "Highest-accuracy OpenAI speech-to-text"},
+			{ID: "gpt-4o-mini-transcribe", Name: "GPT-4o mini Transcribe", Kind: "stt", Description: "Fast, cost-effective OpenAI transcription"},
+			{ID: "whisper-1", Name: "Whisper 1", Kind: "stt", Description: "Classic multilingual Whisper transcription"},
+		},
+		Voices: []VoicePreset{
+			{ID: "alloy", Name: "Alloy"}, {ID: "ash", Name: "Ash"}, {ID: "ballad", Name: "Ballad"},
+			{ID: "coral", Name: "Coral"}, {ID: "echo", Name: "Echo"}, {ID: "fable", Name: "Fable"},
+			{ID: "onyx", Name: "Onyx"}, {ID: "nova", Name: "Nova"}, {ID: "sage", Name: "Sage"},
+			{ID: "shimmer", Name: "Shimmer"}, {ID: "verse", Name: "Verse"},
+		},
+		OutputFormats: []string{"mp3", "opus", "aac", "flac", "wav", "pcm"},
+		Notes:         "Works with OpenAI, OpenRouter, Ollama, vLLM, LiteLLM, or any OpenAI-compatible server.",
+		DocsURL:       "https://platform.openai.com/docs/guides/text-to-speech",
+	}
+}
+
 func (openAIAdaptor) Headers(c credential) map[string]string {
 	h := map[string]string{
 		"Authorization": "Bearer " + c.APIKey,

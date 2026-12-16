@@ -11,18 +11,22 @@ import (
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
 
-const accountsPath = "/plugins/" + pluginID + "/accounts"
-
-const speechPath = "/plugins/" + pluginID + "/audio/speech"
-const transcriptionsPath = "/plugins/" + pluginID + "/audio/transcriptions"
-const imagesPath = "/plugins/" + pluginID + "/images/generations"
+const (
+	accountsPath       = "/plugins/" + pluginID + "/accounts"
+	providersPath      = "/plugins/" + pluginID + "/providers"
+	configPath         = "/plugins/" + pluginID + "/config"
+	testPath           = "/plugins/" + pluginID + "/test"
+	speechPath         = "/plugins/" + pluginID + "/audio/speech"
+	transcriptionsPath = "/plugins/" + pluginID + "/audio/transcriptions"
+	imagesPath         = "/plugins/" + pluginID + "/images/generations"
+)
 
 // maxManagementMediaBytes caps direct media uploads through the management
 // API (OpenAI allows 25 MB audio files; the extra headroom covers framing).
 const maxManagementMediaBytes = 26 << 20
 
 func managementRoutes() []map[string]string {
-	paths := []string{accountsPath, speechPath, transcriptionsPath, imagesPath}
+	paths := []string{accountsPath, providersPath, configPath, testPath, speechPath, transcriptionsPath, imagesPath}
 	routes := make([]map[string]string, 0, len(paths)*2)
 	for _, path := range paths {
 		routes = append(routes, map[string]string{"method": http.MethodGet, "path": path})
@@ -31,34 +35,114 @@ func managementRoutes() []map[string]string {
 	return routes
 }
 
-// handleAccounts imports an API key without any browser flow, for CPA hosts
-// that cannot open a browser. base_url selects the OpenAI-compatible
-// upstream this key talks to.
-func handleAccounts(req pluginapi.ManagementRequest) (pluginapi.ManagementResponse, error) {
+func maskSecret(secret string) string {
+	s := strings.TrimSpace(secret)
+	if len(s) == 0 {
+		return ""
+	}
+	if len(s) <= 6 {
+		return strings.Repeat("*", len(s))
+	}
+	return s[:3] + "..." + s[len(s)-4:]
+}
+
+type accountSummary struct {
+	ID           string            `json:"id"`
+	FileName     string            `json:"file_name"`
+	Label        string            `json:"label"`
+	APIType      string            `json:"api_type"`
+	BaseURL      string            `json:"base_url"`
+	APIKeyMasked string            `json:"api_key_masked"`
+	Organization string            `json:"organization,omitempty"`
+	Project      string            `json:"project,omitempty"`
+	SpeechModel  string            `json:"speech_model,omitempty"`
+	STTModel     string            `json:"stt_model,omitempty"`
+	DefaultVoice string            `json:"default_voice,omitempty"`
+	Endpoints    map[string]string `json:"endpoints,omitempty"`
+	Disabled     bool              `json:"disabled,omitempty"`
+	Unavailable  bool              `json:"unavailable,omitempty"`
+}
+
+func listOpenExtraAccounts(callbackID string) ([]accountSummary, error) {
+	if strings.TrimSpace(callbackID) == "" {
+		return []accountSummary{}, nil
+	}
+	type listResponse struct {
+		Files []pluginapi.HostAuthFileEntry `json:"files"`
+	}
+	var listed listResponse
+	if err := hostRPC("host.auth.list", map[string]any{"host_callback_id": callbackID}, &listed); err != nil {
+		return nil, err
+	}
+	accounts := make([]accountSummary, 0, len(listed.Files))
+	for _, entry := range listed.Files {
+		if entry.Provider != "" && entry.Provider != providerID {
+			continue
+		}
+		summary := accountSummary{
+			ID:          entry.ID,
+			FileName:    entry.Name,
+			Label:       firstNonEmpty(entry.Label, entry.Name, entry.ID),
+			Disabled:    entry.Disabled,
+			Unavailable: entry.Unavailable,
+		}
+		if idx := strings.TrimSpace(entry.AuthIndex); idx != "" {
+			var got pluginapi.HostAuthGetResponse
+			if err := hostRPC("host.auth.get", map[string]any{"host_callback_id": callbackID, "auth_index": idx}, &got); err == nil {
+				var c credential
+				if json.Unmarshal(got.JSON, &c) == nil {
+					if c.Type != "" && c.Type != providerID && c.Type != "openai-compatible" && c.Type != "openai_compatible" {
+						continue
+					}
+					summary.APIType = firstNonEmpty(strings.ToLower(c.APIType), getConfig().APIType)
+					summary.BaseURL = firstNonEmpty(c.BaseURL, defaultBaseURLFor(summary.APIType))
+					summary.APIKeyMasked = maskSecret(c.APIKey)
+					summary.Organization = c.Organization
+					summary.Project = c.Project
+					summary.SpeechModel = c.SpeechModel
+					summary.STTModel = c.STTModel
+					summary.DefaultVoice = c.DefaultVoice
+					summary.Endpoints = c.Endpoints
+					summary.Label = firstNonEmpty(c.Label, summary.Label, summary.BaseURL)
+				}
+			}
+		}
+		accounts = append(accounts, summary)
+	}
+	return accounts, nil
+}
+
+// handleAccounts lists or imports/updates OpenExtra provider credentials.
+func handleAccounts(req pluginapi.ManagementRequest, callbackID string) (pluginapi.ManagementResponse, error) {
 	if req.Method == http.MethodGet {
+		accounts, err := listOpenExtraAccounts(callbackID)
+		if err != nil {
+			accounts = []accountSummary{}
+		}
 		return managementJSON(http.StatusOK, map[string]any{
 			"provider": providerID,
-			"import":   `POST {"api_key":"...","base_url":"https://api.openai.com"} to this path`,
+			"accounts": accounts,
+			"import":   `POST {"api_key":"...","api_type":"fish","base_url":"https://api.fish.audio"} to this path`,
 		}), nil
 	}
 	if req.Method != http.MethodPost {
 		return managementJSON(http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"}), nil
 	}
 	var body struct {
+		FileName     string            `json:"file_name"`
 		APIKey       string            `json:"api_key"`
 		APIType      string            `json:"api_type"`
 		BaseURL      string            `json:"base_url"`
 		Organization string            `json:"organization"`
 		Project      string            `json:"project"`
 		Label        string            `json:"label"`
+		SpeechModel  string            `json:"speech_model"`
+		STTModel     string            `json:"stt_model"`
+		DefaultVoice string            `json:"default_voice"`
 		Endpoints    map[string]string `json:"endpoints"`
 	}
-	if len(req.Body) > 16<<10 || json.Unmarshal(req.Body, &body) != nil {
+	if len(req.Body) > 32<<10 || json.Unmarshal(req.Body, &body) != nil {
 		return managementJSON(http.StatusBadRequest, map[string]any{"error": "invalid JSON body"}), nil
-	}
-	key := strings.TrimSpace(body.APIKey)
-	if key == "" || strings.ContainsAny(key, "\r\n\t ") {
-		return managementJSON(http.StatusBadRequest, map[string]any{"error": "api_key is required"}), nil
 	}
 	apiType := strings.ToLower(strings.TrimSpace(body.APIType))
 	if apiType == "" {
@@ -67,42 +151,73 @@ func handleAccounts(req pluginapi.ManagementRequest) (pluginapi.ManagementRespon
 	if _, err := adaptorFor(apiType); err != nil {
 		return managementJSON(http.StatusBadRequest, map[string]any{"error": err.Error()}), nil
 	}
+	key := strings.TrimSpace(body.APIKey)
+	// When editing an existing account by file_name without supplying a new
+	// api_key, preserve the previously stored API key.
+	if key == "" && strings.TrimSpace(body.FileName) != "" && strings.TrimSpace(callbackID) != "" {
+		if existing, err := resolveCredential(strings.TrimSpace(body.FileName), callbackID, nil); err == nil {
+			key = existing.APIKey
+		}
+	}
+	if key == "" && adaptorAllowsEmptyKey(apiType) {
+		key = "local"
+	}
+	if key == "" || strings.ContainsAny(key, "\r\n\t ") {
+		return managementJSON(http.StatusBadRequest, map[string]any{"error": "api_key is required"}), nil
+	}
 	base := strings.TrimRight(strings.TrimSpace(body.BaseURL), "/")
 	if base == "" {
-		base = getConfig().APIBase
+		base = defaultBaseURLFor(apiType)
 	}
 	if !strings.HasPrefix(base, "https://") && !strings.HasPrefix(base, "http://") {
 		return managementJSON(http.StatusBadRequest, map[string]any{"error": "base_url must be an http(s) URL"}), nil
 	}
 	endpoints := map[string]string{}
-	for key, value := range body.Endpoints {
-		key = strings.TrimSpace(key)
+	for k, value := range body.Endpoints {
+		k = strings.TrimSpace(k)
 		value = strings.TrimSpace(value)
-		if key == "" || value == "" {
+		if k == "" || value == "" {
 			continue
 		}
-		if err := validateEndpointPath(key, value); err != nil {
+		if err := validateEndpointPath(k, value); err != nil {
 			return managementJSON(http.StatusBadRequest, map[string]any{"error": err.Error()}), nil
 		}
-		endpoints[key] = value
+		endpoints[strings.ToLower(k)] = value
 	}
-	storage, _ := json.Marshal(credential{
-		Type: providerID, APIKey: key, APIType: apiType, BaseURL: base,
-		Organization: strings.TrimSpace(body.Organization), Project: strings.TrimSpace(body.Project),
-		Label: strings.TrimSpace(body.Label), Endpoints: endpoints,
-	})
+	cred := credential{
+		Type:         providerID,
+		APIKey:       key,
+		APIType:      apiType,
+		BaseURL:      base,
+		Organization: strings.TrimSpace(body.Organization),
+		Project:      strings.TrimSpace(body.Project),
+		Label:        strings.TrimSpace(body.Label),
+		SpeechModel:  strings.TrimSpace(body.SpeechModel),
+		STTModel:     strings.TrimSpace(body.STTModel),
+		DefaultVoice: strings.TrimSpace(body.DefaultVoice),
+		Endpoints:    endpoints,
+	}
+	storage, _ := json.Marshal(cred)
+	fileName := strings.TrimSpace(body.FileName)
+	if fileName == "" || strings.ContainsAny(fileName, `/\`) || strings.Contains(fileName, "..") || !strings.HasSuffix(fileName, ".json") {
+		fileName = pluginID + "-" + authID(key+"|"+base)[:12] + ".json"
+	}
 	var saved pluginapi.HostAuthSaveResponse
 	if err := hostRPC("host.auth.save", pluginapi.HostAuthSaveRequest{
-		Name: pluginID + "-" + authID(key+"|"+base)[:12] + ".json",
+		Name: fileName,
 		JSON: storage,
 	}, &saved); err != nil {
 		return managementJSON(http.StatusBadGateway, map[string]any{"error": "could not save the credential"}), nil
 	}
 	return managementJSON(http.StatusCreated, map[string]any{
-		"file_name": saved.Name,
-		"path":      saved.Path,
-		"label":     firstNonEmpty(body.Label, base),
-		"base_url":  base,
+		"file_name":     saved.Name,
+		"path":          saved.Path,
+		"label":         firstNonEmpty(cred.Label, base),
+		"api_type":      apiType,
+		"base_url":      base,
+		"speech_model":  cred.SpeechModel,
+		"stt_model":     cred.STTModel,
+		"default_voice": cred.DefaultVoice,
 	}), nil
 }
 
@@ -173,7 +288,7 @@ func handleMedia(req pluginapi.ManagementRequest, callbackID string, sender http
 	if len(req.Body) > maxManagementMediaBytes {
 		return managementJSON(http.StatusRequestEntityTooLarge, map[string]any{"error": "request body is too large"}), nil
 	}
-	switch req.Path {
+	switch strings.TrimPrefix(req.Path, "/v0/management") {
 	case speechPath:
 		return handleMediaSpeech(req, callbackID, sender)
 	case transcriptionsPath:
@@ -185,21 +300,27 @@ func handleMedia(req pluginapi.ManagementRequest, callbackID string, sender http
 	}
 }
 
-// handleMediaSpeech runs one OpenAI /v1/audio/speech call and returns the
-// audio bytes with the upstream content type.
+// handleMediaSpeech runs one TTS call through the selected credential's
+// adaptor (OpenAI, Fish Audio, Breeze TTS, ElevenLabs, Deepgram, Cartesia,
+// Groq, xAI, Kokoro, SiliconFlow, DeepInfra, Together, Mistral, Azure) and
+// returns the audio bytes with the upstream content type.
 func handleMediaSpeech(req pluginapi.ManagementRequest, callbackID string, sender httpSender) (pluginapi.ManagementResponse, error) {
 	var body struct {
 		Credential     string   `json:"credential"`
 		Model          string   `json:"model"`
 		Input          string   `json:"input"`
+		Text           string   `json:"text"`
 		Voice          string   `json:"voice"`
+		ReferenceID    string   `json:"reference_id"`
+		Language       string   `json:"language"`
 		ResponseFormat string   `json:"response_format"`
 		Speed          *float64 `json:"speed"`
 	}
 	if json.Unmarshal(req.Body, &body) != nil {
 		return managementJSON(http.StatusBadRequest, map[string]any{"error": "invalid JSON body"}), nil
 	}
-	if strings.TrimSpace(body.Input) == "" {
+	text := firstNonEmpty(body.Input, body.Text)
+	if strings.TrimSpace(text) == "" {
 		return managementJSON(http.StatusBadRequest, map[string]any{"error": "input is required"}), nil
 	}
 	c, err := resolveCredential(body.Credential, callbackID, sender)
@@ -210,28 +331,28 @@ func handleMediaSpeech(req pluginapi.ManagementRequest, callbackID string, sende
 	if err != nil {
 		return mediaError(err), nil
 	}
-	model := firstNonEmpty(body.Model, getConfig().SpeechModel)
-	defaultPath, err := a.SpeechPath(model)
-	if err != nil {
-		return mediaError(err), nil
-	}
-	path, err := resolveEndpoint(c, EndpointSpeech, defaultPath)
-	if err != nil {
-		return mediaError(err), nil
-	}
-	prepared, err := a.PrepareSpeech(mustJSON(map[string]any{
+	meta := describeAdaptor(a)
+	model := firstNonEmpty(body.Model, c.SpeechModel, meta.DefaultTTSModel, getConfig().SpeechModel)
+	voice := firstNonEmpty(body.ReferenceID, body.Voice, c.DefaultVoice, meta.DefaultVoice, "alloy")
+	plan, err := buildSpeechPlan(a, c, mustJSON(map[string]any{
 		"model":           model,
-		"input":           body.Input,
-		"voice":           firstNonEmpty(body.Voice, "alloy"),
+		"input":           text,
+		"voice":           voice,
+		"language":        body.Language,
 		"response_format": body.ResponseFormat,
 		"speed":           speedValue(body.Speed),
 	}), model)
 	if err != nil {
 		return mediaError(err), nil
 	}
+	headers := adaptorHeaders(a, c)
+	headers.Set("Content-Type", firstNonEmpty(plan.ContentType, "application/json"))
+	for k, v := range plan.Headers {
+		headers.Set(k, v)
+	}
 	resp, err := sender.Do(pluginapi.HTTPRequest{
-		Method: http.MethodPost, URL: c.apiBase() + path,
-		Headers: jsonHeaders(a, c), Body: prepared,
+		Method: http.MethodPost, URL: c.apiBase() + plan.Path,
+		Headers: headers, Body: plan.Body,
 	})
 	if err != nil {
 		return managementJSON(http.StatusBadGateway, map[string]any{"error": "upstream transport failed"}), nil
@@ -239,19 +360,39 @@ func handleMediaSpeech(req pluginapi.ManagementRequest, callbackID string, sende
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return mediaError(a.MapError(resp.StatusCode, resp.Body)), nil
 	}
-	contentType := resp.Headers.Get("Content-Type")
+	audioBody, contentType, err := normalizeSpeech(a, resp.Body, resp.Headers.Get("Content-Type"))
+	if err != nil {
+		return mediaError(err), nil
+	}
 	if contentType == "" {
-		contentType = "audio/mpeg"
+		contentType = audioMIMEForFormat(body.ResponseFormat)
 	}
 	return pluginapi.ManagementResponse{
 		StatusCode: http.StatusOK,
 		Headers:    http.Header{"Content-Type": {contentType}},
-		Body:       bytes.Clone(resp.Body),
+		Body:       audioBody,
 	}, nil
 }
 
-// handleMediaTranscriptions forwards one multipart transcription upload and
-// returns the upstream JSON verdict.
+func audioMIMEForFormat(format string) string {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "wav":
+		return "audio/wav"
+	case "opus", "ogg":
+		return "audio/ogg"
+	case "flac":
+		return "audio/flac"
+	case "aac":
+		return "audio/aac"
+	case "pcm", "raw":
+		return "audio/pcm"
+	default:
+		return "audio/mpeg"
+	}
+}
+
+// handleMediaTranscriptions forwards one multipart transcription upload through
+// the selected credential's adaptor and returns OpenAI-shaped JSON.
 func handleMediaTranscriptions(req pluginapi.ManagementRequest, callbackID string, sender httpSender) (pluginapi.ManagementResponse, error) {
 	contentType := req.Headers.Get("Content-Type")
 	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(contentType)), "multipart/") {
@@ -266,26 +407,35 @@ func handleMediaTranscriptions(req pluginapi.ManagementRequest, callbackID strin
 	if err != nil {
 		return mediaError(err), nil
 	}
+	meta := describeAdaptor(a)
 	if model == "" {
-		model = getConfig().STTModel
+		model = firstNonEmpty(c.STTModel, meta.DefaultSTTModel, getConfig().STTModel)
 	}
-	defaultPath, err := a.TranscriptionsPath(model)
-	if err != nil {
-		return mediaError(err), nil
+	if execSTT, ok := a.(TranscriptionExecutor); ok {
+		outBody, err := execSTT.ExecuteTranscription(c, req.Body, contentType, model, sender)
+		if err != nil {
+			return mediaError(err), nil
+		}
+		return pluginapi.ManagementResponse{
+			StatusCode: http.StatusOK,
+			Headers:    http.Header{"Content-Type": {"application/json"}},
+			Body:       outBody,
+		}, nil
 	}
-	path, err := resolveEndpoint(c, EndpointTranscriptions, defaultPath)
-	if err != nil {
-		return mediaError(err), nil
-	}
-	body, outType, err := restampMultipartModel(req.Body, model, contentType, nil)
+	plan, err := buildTranscriptionPlan(a, c, req.Body, contentType, model)
 	if err != nil {
 		return mediaError(err), nil
 	}
 	headers := adaptorHeaders(a, c)
-	headers.Set("Content-Type", outType)
+	if plan.ContentType != "" {
+		headers.Set("Content-Type", plan.ContentType)
+	}
+	for k, v := range plan.Headers {
+		headers.Set(k, v)
+	}
 	resp, err := sender.Do(pluginapi.HTTPRequest{
-		Method: http.MethodPost, URL: c.apiBase() + path,
-		Headers: headers, Body: body,
+		Method: http.MethodPost, URL: c.apiBase() + plan.Path,
+		Headers: headers, Body: plan.Body,
 	})
 	if err != nil {
 		return managementJSON(http.StatusBadGateway, map[string]any{"error": "upstream transport failed"}), nil
@@ -296,7 +446,7 @@ func handleMediaTranscriptions(req pluginapi.ManagementRequest, callbackID strin
 	return pluginapi.ManagementResponse{
 		StatusCode: http.StatusOK,
 		Headers:    http.Header{"Content-Type": {"application/json"}},
-		Body:       bytes.Clone(resp.Body),
+		Body:       normalizeTranscription(a, resp.Body),
 	}, nil
 }
 

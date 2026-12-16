@@ -46,9 +46,9 @@
     {
       "id": "openextra",
       "name": "OpenExtra",
-      "description": "Adaptable API-family provider for CLIProxyAPI: openai/azure/mistral adaptors with per-credential base URLs and endpoint overrides for chat, TTS (/v1/audio/speech), STT transcriptions, images (/v1/images/generations and edits), model discovery and streaming chat/image relay.",
+      "description": "16-provider TTS, STT, image & chat plugin with embedded OpenExtra Studio Web UI: Fish Audio, Breeze TTS/ASR, ElevenLabs, Deepgram, Cartesia, AssemblyAI, Groq, Gemini, xAI/Grok, Mistral, OpenAI, Azure, Kokoro/Local, SiliconFlow, DeepInfra & Together, plus Codex/Grok live voice & media workbench.",
       "author": "EGD-corp",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "repository": "https://github.com/gavanduffy/cpa-provider",
       "logo": "https://openai.com/favicon.ico",
       "homepage": "https://github.com/gavanduffy/cpa-provider",
@@ -58,6 +58,8 @@
         "OpenAI",
         "TTS",
         "STT",
+        "Voice",
+        "WebUI",
         "Images"
       ],
       "install": {
